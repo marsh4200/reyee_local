@@ -1,7 +1,7 @@
 {
   "domain": "reyee_local",
   "name": "Ruijie Reyee (Local)",
-  "version": "1.17.0",
+  "version": "2.0.0",
   "documentation": "https://github.com/marsh4200/reyee_local",
   "codeowners": [
     "@marsh4200"
