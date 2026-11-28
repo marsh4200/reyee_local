@@ -30,16 +30,26 @@ def _resolve_name(coordinator, mac):
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities = bind(entry, async_add_entities, CLIENTS)
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    # APs already belong to the APS subentry. Registering the same MAC as a
-    # CLIENTS tracker moves the device and deletes its AP monitoring entities.
+    # Reyee infrastructure (APs, switches) already has its own device in the
+    # APS / SWITCHES group, linked by MAC. Registering the same MAC as a
+    # CLIENTS tracker makes HA reuse that device, move it to the CLIENTS group
+    # and delete its monitoring entities. So skip the configured APs and
+    # every device the router lists in its topology (switches, and APs that
+    # were never added with "+ Add AP").
     ap_macs = {_norm_mac(r.get("mac")) for r in ap_records(entry)} - {""}
     seen = set()
 
+    def _infra_macs():
+        topo = (coordinator.data or {}).get("topology") or []
+        return ap_macs | ({_norm_mac(n.get("mac")) for n in topo
+                           if isinstance(n, dict)} - {""})
+
     def _add():
         new = []
+        skip = _infra_macs()
         for c in (coordinator.data or {}).get("clients", []):
             mac = c.get("mac")
-            if _norm_mac(mac) in ap_macs:
+            if _norm_mac(mac) in skip:
                 continue
             if mac and mac not in seen:
                 seen.add(mac)
