@@ -178,5 +178,37 @@ class TrackerAPFilterTests(unittest.TestCase):
                 )
 
 
+SWITCH = "02:00:00:00:ab:20"
+LOOSE_AP = "02:00:00:00:ab:30"
+
+
+class TrackerInfraFilterTests(unittest.TestCase):
+    """Switches and un-added APs from the router topology are skipped too."""
+
+    def test_topology_switch_and_unadded_ap_excluded(self):
+        result = discovery([], {
+            "clients": [{"mac": SWITCH}, {"mac": CLIENT}, {"mac": LOOSE_AP}],
+            "topology": [{"mac": SWITCH.upper(), "type": "switch"},
+                         {"mac": LOOSE_AP.replace(":", "-"), "type": "ap"}],
+        })
+        self.assertEqual(added_macs(result), [CLIENT])
+
+    def test_switch_appearing_in_topology_later_is_excluded(self):
+        result = discovery([], {"clients": [{"mac": CLIENT}], "topology": []})
+        result.coordinator.data = {
+            "clients": [{"mac": CLIENT}, {"mac": SWITCH}],
+            "topology": [{"mac": SWITCH}],
+        }
+        result.coordinator.listener()
+        self.assertEqual(added_macs(result), [CLIENT])
+
+    def test_bad_topology_entries_are_safe(self):
+        result = discovery([], {
+            "clients": [{"mac": CLIENT}],
+            "topology": [None, "x", {}, {"mac": None}, {"mac": ""}],
+        })
+        self.assertEqual(added_macs(result), [CLIENT])
+
+
 if __name__ == "__main__":
     unittest.main()
