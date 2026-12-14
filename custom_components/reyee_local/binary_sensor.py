@@ -5,9 +5,11 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity, BinarySensorDeviceClass,
 )
 from homeassistant.helpers.device_registry import DeviceInfo, CONNECTION_NETWORK_MAC
+from homeassistant.const import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .entity import ReyeeRouterEntity
 from .switch_hub import is_switch_entry, async_setup_platform_for_switch, setup_router_switches
 from .subentries import NETWORK, SWITCHES, APS, bind, switch_records
 from .coordinator import VPN_SERVERS
@@ -77,19 +79,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entry.async_on_unload(coordinator.async_add_listener(_add_infra))
 
 
-class ReyeeInternetOnline(CoordinatorEntity, BinarySensorEntity):
-    _attr_name = "Reyee WAN Online"
+class ReyeeInternetOnline(ReyeeRouterEntity, BinarySensorEntity):
+    _platform = "binary_sensor"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_wan_online"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        super().__init__(coordinator, entry, "wan_online",
+                         "Internet", "reyee_wan_online")
 
     @property
     def is_on(self):
@@ -160,21 +156,15 @@ class ReyeeInfraDevice(CoordinatorEntity, BinarySensorEntity):
         }
 
 
-class ReyeeVpnServer(CoordinatorEntity, BinarySensorEntity):
+class ReyeeVpnServer(ReyeeRouterEntity, BinarySensorEntity):
     """Whether a VPN server (OpenVPN / L2TP / PPTP) is enabled on the gateway."""
+    _platform = "binary_sensor"
     _attr_icon = "mdi:vpn"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator, entry, key, name):
-        super().__init__(coordinator)
         self._key = key
-        self._attr_name = f"Reyee {name}"
-        self._attr_unique_id = f"{entry.entry_id}_vpn_{key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        super().__init__(coordinator, entry, f"vpn_{key}", name, f"reyee_{name}")
 
     @property
     def available(self):

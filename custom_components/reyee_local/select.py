@@ -2,10 +2,9 @@
 import logging
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .entity import ReyeeRouterEntity
 from .switch_hub import is_switch_entry, async_setup_platform_for_switch, setup_router_switches
 from .subentries import NETWORK, bind
 
@@ -21,21 +20,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([ReyeePrimaryWanSelect(coordinator, entry)])
 
 
-class ReyeePrimaryWanSelect(CoordinatorEntity, SelectEntity):
+class ReyeePrimaryWanSelect(ReyeeRouterEntity, SelectEntity):
     """Switch which WAN line is primary, from HA."""
 
-    _attr_name = "Reyee Primary WAN"
+    _platform = "select"
     _attr_icon = "mdi:swap-horizontal-bold"
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_primary_wan"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        super().__init__(coordinator, entry, "primary_wan",
+                         "Primary WAN", "reyee_primary_wan")
 
     @property
     def options(self):

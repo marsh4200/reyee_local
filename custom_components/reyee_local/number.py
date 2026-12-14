@@ -4,22 +4,12 @@ import logging
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import EntityCategory
 from homeassistant.const import UnitOfDataRate
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .entity import ReyeeRouterEntity
 from .subentries import NETWORK, bind
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _gw(entry):
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        manufacturer="Ruijie",
-        name=entry.title,
-        configuration_url=f"http://{entry.data['host']}",
-    )
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -31,7 +21,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     ])
 
 
-class ReyeeRateLimit(CoordinatorEntity, NumberEntity):
+class ReyeeRateLimit(ReyeeRouterEntity, NumberEntity):
     """WiFi per-station rate cap in kbps (0 = unlimited)."""
     _attr_native_min_value = 0
     _attr_native_max_value = 1000000
@@ -39,15 +29,15 @@ class ReyeeRateLimit(CoordinatorEntity, NumberEntity):
     _attr_native_unit_of_measurement = UnitOfDataRate.KILOBITS_PER_SECOND
     _attr_mode = NumberMode.BOX
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:speedometer-slow"
+    _platform = "number"
 
     def __init__(self, coordinator, entry, direction):
-        super().__init__(coordinator)
         self._dir = direction
         label = "Download" if direction == "dl" else "Upload"
-        self._attr_name = f"Reyee Rate Limit {label}"
-        self._attr_unique_id = f"{entry.entry_id}_ratelimit_{direction}"
-        self._attr_icon = "mdi:speedometer-slow"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, f"ratelimit_{direction}",
+                         f"Wi-Fi {label.lower()} limit per client",
+                         f"reyee_rate_limit_{label}")
 
     @property
     def native_value(self):

@@ -3,10 +3,9 @@ import logging
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .entity import ReyeeRouterEntity
 from .switch_hub import is_switch_entry, async_setup_platform_for_switch, setup_router_switches
 from .subentries import NETWORK, bind
 from .coordinator import FEATURES
@@ -70,21 +69,30 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entry.async_on_unload(coordinator.async_add_listener(_add_features))
 
 
-class ReyeeForcedSwitch(CoordinatorEntity, SwitchEntity):
+# Display names for the router features (the entity IDs still come from the
+# names in coordinator.FEATURES, so they don't change).
+_FEATURE_NAMES = {
+    "hwnat": "Hardware NAT",
+    "firewall_extern": "SIP ALG",
+    "igmpproxy": "IGMP proxy",
+    "line_detection": "WAN link detection",
+    "radioLb": "Wi-Fi load balancing",
+}
+
+
+class _RouterSwitch(ReyeeRouterEntity, SwitchEntity):
+    _platform = "switch"
+
+
+class ReyeeForcedSwitch(_RouterSwitch):
     """When on, all traffic uses the master WAN unless it drops."""
 
-    _attr_name = "Reyee Forced Switch"
     _attr_icon = "mdi:call-split"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_forced_switch"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        super().__init__(coordinator, entry, "forced_switch",
+                         "Forced failover", "reyee_forced_switch")
 
     @property
     def is_on(self):
@@ -97,20 +105,14 @@ class ReyeeForcedSwitch(CoordinatorEntity, SwitchEntity):
         await self.coordinator.async_set_forced_switch(False)
 
 
-class ReyeeFlowControlSwitch(CoordinatorEntity, SwitchEntity):
+class ReyeeFlowControlSwitch(_RouterSwitch):
     """Master traffic-control (bandwidth management) on/off."""
-    _attr_name = "Reyee Flow Control"
     _attr_icon = "mdi:speedometer"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_flow_control_switch"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        super().__init__(coordinator, entry, "flow_control_switch",
+                         "Flow control", "reyee_flow_control")
 
     @property
     def is_on(self):
@@ -123,20 +125,16 @@ class ReyeeFlowControlSwitch(CoordinatorEntity, SwitchEntity):
         await self.coordinator.async_set_flow_control(False)
 
 
-class ReyeeSsidSwitch(CoordinatorEntity, SwitchEntity):
+class ReyeeSsidSwitch(_RouterSwitch):
     """Enable/disable a single WiFi SSID via the AC controller."""
     _attr_icon = "mdi:wifi"
 
     def __init__(self, coordinator, entry, wlan_id):
-        super().__init__(coordinator)
         self._wid = wlan_id
-        self._attr_unique_id = f"{entry.entry_id}_ssid_{wlan_id}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        self.coordinator = coordinator
+        s = self._ssid()
+        super().__init__(coordinator, entry, f"ssid_{wlan_id}",
+                         legacy_id=f"reyee_wifi_{s.get('name') if s else wlan_id}")
 
     def _ssid(self):
         for s in (self.coordinator.data or {}).get("ssids", []):
@@ -147,7 +145,7 @@ class ReyeeSsidSwitch(CoordinatorEntity, SwitchEntity):
     @property
     def name(self):
         s = self._ssid()
-        return f"Reyee WiFi {s.get('name') if s else self._wid}"
+        return f"Wi-Fi {s.get('name') if s else self._wid}"
 
     @property
     def is_on(self):
@@ -171,20 +169,16 @@ class ReyeeSsidSwitch(CoordinatorEntity, SwitchEntity):
         await self.coordinator.async_set_ssid_enabled(self._wid, False)
 
 
-class ReyeeDeviceLedSwitch(CoordinatorEntity, SwitchEntity):
+class ReyeeDeviceLedSwitch(_RouterSwitch):
     """LED on/off for one Reyee device, targeted by serial (auto-detected)."""
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator, entry, serial):
-        super().__init__(coordinator)
         self._sn = serial
-        self._attr_unique_id = f"{entry.entry_id}_led_{serial}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
+        self.coordinator = coordinator
+        d = self._dev()
+        super().__init__(coordinator, entry, f"led_{serial}",
+                         legacy_id=f"reyee_led_{d.get('name') or 'device_' + serial[-4:]}")
 
     def _dev(self):
         for d in (self.coordinator.data or {}).get("led_devices", []):
@@ -196,7 +190,7 @@ class ReyeeDeviceLedSwitch(CoordinatorEntity, SwitchEntity):
     def name(self):
         d = self._dev()
         label = d.get("name") or f"Device {self._sn[-4:]}"
-        return f"Reyee LED {label}"
+        return f"LED {label}"
 
     @property
     def is_on(self):
@@ -217,23 +211,16 @@ class ReyeeDeviceLedSwitch(CoordinatorEntity, SwitchEntity):
         await self.coordinator.async_set_device_led(self._sn, False)
 
 
-class ReyeeFeatureSwitch(CoordinatorEntity, SwitchEntity):
+class ReyeeFeatureSwitch(_RouterSwitch):
     """On/off for a router feature (Hardware NAT, SIP ALG, IGMP proxy, ...)."""
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator, entry, key):
-        super().__init__(coordinator)
         self._key = key
         spec = next(f for f in FEATURES if f[0] == key)
-        self._attr_name = f"Reyee {spec[5]}"
+        super().__init__(coordinator, entry, f"feature_{key}",
+                         _FEATURE_NAMES.get(key, spec[5]), f"reyee_{spec[5]}")
         self._attr_icon = spec[6]
-        self._attr_unique_id = f"{entry.entry_id}_feature_{key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            manufacturer="Ruijie",
-            name=entry.title,
-            configuration_url=f"http://{entry.data['host']}",
-        )
 
     @property
     def available(self):

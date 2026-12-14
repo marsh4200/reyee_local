@@ -2,25 +2,16 @@
 import logging
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.const import EntityCategory
 
 from .const import DOMAIN
+from .entity import ReyeeRouterEntity
 from .ap_hub import setup_router_aps
 from .switch_hub import is_switch_entry, async_setup_platform_for_switch, setup_router_switches
 from .subentries import NETWORK, bind
 from .diagnostics_probe import run_deep_probe
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _dev(entry):
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        manufacturer="Ruijie",
-        name=entry.title,
-        configuration_url=f"http://{entry.data['host']}",
-    )
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -36,28 +27,28 @@ async def async_setup_entry(hass, entry, async_add_entities):
     ])
 
 
-class ReyeeRefreshButton(CoordinatorEntity, ButtonEntity):
-    _attr_name = "Reyee Refresh"
+class ReyeeRefreshButton(ReyeeRouterEntity, ButtonEntity):
+    _platform = "button"
     _attr_icon = "mdi:refresh"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_refresh"
-        self._attr_device_info = _dev(entry)
+        super().__init__(coordinator, entry, "refresh",
+                         "Refresh", "reyee_refresh")
 
     async def async_press(self):
         await self.coordinator.async_request_refresh()
 
 
-class ReyeeProbeButton(CoordinatorEntity, ButtonEntity):
-    _attr_name = "Reyee Deep Probe"
+class ReyeeProbeButton(ReyeeRouterEntity, ButtonEntity):
+    _platform = "button"
     _attr_icon = "mdi:magnify-scan"
-    _attr_entity_registry_enabled_default = False   # diagnostic, off by default
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_deep_probe"
-        self._attr_device_info = _dev(entry)
+        super().__init__(coordinator, entry, "deep_probe",
+                         "Deep probe", "reyee_deep_probe")
 
     async def async_press(self):
         await run_deep_probe(self.hass, self.coordinator)

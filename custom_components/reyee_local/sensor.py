@@ -4,11 +4,10 @@ import logging
 from homeassistant.components.sensor import (
     SensorEntity, SensorStateClass, SensorDeviceClass,
 )
-from homeassistant.const import UnitOfDataRate
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.const import EntityCategory, UnitOfDataRate
 
 from .const import DOMAIN
+from .entity import ReyeeRouterEntity
 from .ap_hub import setup_router_aps
 from .switch_hub import is_switch_entry, async_setup_platform_for_switch, setup_router_switches
 from .subentries import NETWORK, bind
@@ -16,13 +15,8 @@ from .subentries import NETWORK, bind
 _LOGGER = logging.getLogger(__name__)
 
 
-def _gw(entry):
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        manufacturer="Ruijie",
-        name=entry.title,
-        configuration_url=f"http://{entry.data['host']}",
-    )
+class _RouterSensor(ReyeeRouterEntity, SensorEntity):
+    _platform = "sensor"
 
 
 def _slug(s):
@@ -75,15 +69,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(entities)
 
 
-class ReyeeTotalDevicesSensor(CoordinatorEntity, SensorEntity):
-    _attr_name = "Reyee Connected Devices"
+class ReyeeTotalDevicesSensor(_RouterSensor):
     _attr_icon = "mdi:devices"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"devices", "by_vlan"})
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_connected_devices"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "connected_devices",
+                         "Connected devices", "reyee_connected_devices")
 
     @property
     def native_value(self):
@@ -107,16 +100,15 @@ class ReyeeTotalDevicesSensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeeVlanSensor(CoordinatorEntity, SensorEntity):
+class ReyeeVlanSensor(_RouterSensor):
     _attr_icon = "mdi:lan"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"devices"})
 
     def __init__(self, coordinator, entry, vlan_name):
-        super().__init__(coordinator)
         self._vname = vlan_name
-        self._attr_name = f"Reyee {vlan_name} Devices"
-        self._attr_unique_id = f"{entry.entry_id}_vlan_{_slug(vlan_name)}"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, f"vlan_{_slug(vlan_name)}",
+                         f"{vlan_name} devices", f"reyee_{vlan_name}_devices")
 
     @property
     def native_value(self):
@@ -130,15 +122,20 @@ class ReyeeVlanSensor(CoordinatorEntity, SensorEntity):
                              "connection": c["connection"]} for c in clients]}
 
 
-class ReyeePortSensor(CoordinatorEntity, SensorEntity):
+class ReyeePortSensor(_RouterSensor):
     """A physical port on the gateway (from port_status)."""
     _attr_icon = "mdi:ethernet"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["up", "down"]
+    _attr_translation_key = "port_status"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator, entry, port_id):
-        super().__init__(coordinator)
         self._pid = port_id
-        self._attr_unique_id = f"{entry.entry_id}_port_{port_id}"
-        self._attr_device_info = _gw(entry)
+        self.coordinator = coordinator
+        label = self._port().get("panel_name") or port_id
+        super().__init__(coordinator, entry, f"port_{port_id}",
+                         legacy_id=f"reyee_port_{label}")
 
     def _port(self):
         for p in (self.coordinator.data or {}).get("ports", []):
@@ -149,13 +146,13 @@ class ReyeePortSensor(CoordinatorEntity, SensorEntity):
     @property
     def name(self):
         p = self._port()
-        return f"Reyee Port {p.get('panel_name') or self._pid}"
+        return f"Port {p.get('panel_name') or self._pid}"
 
     @property
     def native_value(self):
         p = self._port()
         if not p:
-            return "unknown"
+            return None
         return "up" if p.get("status") == "on" else "down"
 
     @property
@@ -175,16 +172,18 @@ class ReyeePortSensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeeWanRoleSensor(CoordinatorEntity, SensorEntity):
+class ReyeeWanRoleSensor(_RouterSensor):
     """Whether a WAN uplink is the primary (master) or backup line."""
     _attr_icon = "mdi:wan"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["primary", "backup"]
+    _attr_translation_key = "wan_role"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator, entry, ifname):
-        super().__init__(coordinator)
         self._ifn = ifname
-        self._attr_name = f"Reyee WAN {ifname} Role"
-        self._attr_unique_id = f"{entry.entry_id}_wanrole_{ifname}"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, f"wanrole_{ifname}",
+                         f"{ifname.upper()} role", f"reyee_wan_{ifname}_role")
 
     def _line(self):
         for l in (self.coordinator.data or {}).get("wan_lines", []):
@@ -196,7 +195,7 @@ class ReyeeWanRoleSensor(CoordinatorEntity, SensorEntity):
     def native_value(self):
         l = self._line()
         if not l:
-            return "unknown"
+            return None
         # m == "1" is the master/primary uplink; "0" is backup
         return "primary" if str(l.get("m")) == "1" else "backup"
 
@@ -216,7 +215,7 @@ class ReyeeWanRoleSensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeeWanThroughputSensor(CoordinatorEntity, SensorEntity):
+class ReyeeWanThroughputSensor(_RouterSensor):
     """Live WAN throughput per uplink (from flow interface_info), in Mbit/s."""
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
@@ -224,14 +223,13 @@ class ReyeeWanThroughputSensor(CoordinatorEntity, SensorEntity):
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator, entry, ifname, direction):
-        super().__init__(coordinator)
         self._ifn = ifname
         self._dir = direction
+        label = "download" if direction == "down" else "upload"
         arrow = "Down" if direction == "down" else "Up"
-        self._attr_name = f"Reyee WAN {ifname} {arrow}"
-        self._attr_unique_id = f"{entry.entry_id}_wanflow_{ifname}_{direction}"
+        super().__init__(coordinator, entry, f"wanflow_{ifname}_{direction}",
+                         f"{ifname.upper()} {label}", f"reyee_wan_{ifname}_{arrow}")
         self._attr_icon = "mdi:download" if direction == "down" else "mdi:upload"
-        self._attr_device_info = _gw(entry)
 
     def _raw(self):
         f = (self.coordinator.data or {}).get("wan_flow", {}).get(self._ifn, {})
@@ -253,18 +251,16 @@ class ReyeeWanThroughputSensor(CoordinatorEntity, SensorEntity):
         return {"raw_bytes_per_sec": self._raw()}
 
 
-class ReyeeActiveWanSensor(CoordinatorEntity, SensorEntity):
-    _attr_name = "Reyee Active WAN"
+class ReyeeActiveWanSensor(_RouterSensor):
     _attr_icon = "mdi:transit-connection-variant"
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_active_wan"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "active_wan",
+                         "Active WAN", "reyee_active_wan")
 
     @property
     def native_value(self):
-        return (self.coordinator.data or {}).get("active_wan") or "unknown"
+        return (self.coordinator.data or {}).get("active_wan") or None
 
     @property
     def extra_state_attributes(self):
@@ -284,14 +280,12 @@ class ReyeeActiveWanSensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeePublicIpSensor(CoordinatorEntity, SensorEntity):
-    _attr_name = "Reyee Public IP"
+class ReyeePublicIpSensor(_RouterSensor):
     _attr_icon = "mdi:ip-network"
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_public_ip"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "public_ip",
+                         "Public IP", "reyee_public_ip")
 
     @property
     def native_value(self):
@@ -299,8 +293,8 @@ class ReyeePublicIpSensor(CoordinatorEntity, SensorEntity):
         info = d.get("ipinfo", {})
         active = d.get("active_wan")
         if isinstance(info, dict) and active in info:
-            return info[active].get("ip") or d.get("wan_ip") or "unknown"
-        return d.get("wan_ip") or "unknown"
+            return info[active].get("ip") or d.get("wan_ip") or None
+        return d.get("wan_ip") or None
 
     @property
     def extra_state_attributes(self):
@@ -309,16 +303,16 @@ class ReyeePublicIpSensor(CoordinatorEntity, SensorEntity):
                 if isinstance(info, dict) else {}}
 
 
-class ReyeeTopologySensor(CoordinatorEntity, SensorEntity):
+class ReyeeTopologySensor(_RouterSensor):
     """Downstream Reyee devices (switches + APs) from local_topology."""
-    _attr_name = "Reyee Network Devices"
     _attr_icon = "mdi:lan"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"devices", "offline"})
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_topology"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "topology",
+                         "Switches and APs", "reyee_network_devices")
 
     @property
     def native_value(self):
@@ -342,14 +336,16 @@ class ReyeeTopologySensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeeFlowControlSensor(CoordinatorEntity, SensorEntity):
-    _attr_name = "Reyee Flow Control"
+class ReyeeFlowControlSensor(_RouterSensor):
+    """Read-only copy of the Flow control switch, with the per-WAN bandwidth
+    as attributes. Hidden by default: the switch shows the same state."""
     _attr_icon = "mdi:speedometer"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_flow_control"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "flow_control",
+                         "Flow control status", "reyee_flow_control")
 
     @property
     def native_value(self):
@@ -370,15 +366,15 @@ class ReyeeFlowControlSensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeePortForwardSensor(CoordinatorEntity, SensorEntity):
-    _attr_name = "Reyee Port Forwards"
+class ReyeePortForwardSensor(_RouterSensor):
     _attr_icon = "mdi:arrow-decision"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"rules"})
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_port_forwards"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "port_forwards",
+                         "Port forwards", "reyee_port_forwards")
 
     @property
     def native_value(self):
@@ -393,14 +389,16 @@ class ReyeePortForwardSensor(CoordinatorEntity, SensorEntity):
              "lan_port": r.get("destPort")} for r in rules]}
 
 
-class ReyeeGatewaySensor(CoordinatorEntity, SensorEntity):
-    _attr_name = "Reyee Gateway"
+class ReyeeGatewaySensor(_RouterSensor):
+    """Model as state, system info as attributes. Hidden by default: the
+    model, firmware, hardware version and MAC are on the device card."""
     _attr_icon = "mdi:router-network"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_gateway"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "gateway",
+                         "System info", "reyee_gateway")
 
     @property
     def native_value(self):
@@ -423,23 +421,23 @@ class ReyeeGatewaySensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeePppoeSensor(CoordinatorEntity, SensorEntity):
+class ReyeePppoeSensor(_RouterSensor):
     """PPPoE connection status + drop tracking for a WAN line."""
     _attr_icon = "mdi:transit-connection-variant"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"recent_events"})
 
     def __init__(self, coordinator, entry, ifname):
-        super().__init__(coordinator)
         self._ifn = ifname
-        self._attr_name = f"Reyee WAN {ifname} PPPoE"
-        self._attr_unique_id = f"{entry.entry_id}_pppoe_{ifname}"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, f"pppoe_{ifname}",
+                         f"{ifname.upper()} PPPoE", f"reyee_wan_{ifname}_pppoe")
 
     def _p(self):
         return (self.coordinator.data or {}).get("pppoe", {}).get(self._ifn, {})
 
     @property
     def native_value(self):
-        return self._p().get("status", "unknown")
+        return self._p().get("status")
 
     @property
     def icon(self):
@@ -461,16 +459,15 @@ class ReyeePppoeSensor(CoordinatorEntity, SensorEntity):
         }
 
 
-class ReyeeSsidSensor(CoordinatorEntity, SensorEntity):
+class ReyeeSsidSensor(_RouterSensor):
     """Number of enabled WiFi SSIDs (from the AC controller), list in attributes."""
-    _attr_name = "Reyee WiFi SSIDs"
     _attr_icon = "mdi:wifi-settings"
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"ssids"})
 
     def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_ssids"
-        self._attr_device_info = _gw(entry)
+        super().__init__(coordinator, entry, "ssids",
+                         "Wi-Fi networks on", "reyee_wifi_ssids")
 
     @property
     def native_value(self):
@@ -480,11 +477,9 @@ class ReyeeSsidSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         ssids = (self.coordinator.data or {}).get("ssids", [])
-        # Deliberately no passwords exposed here.
-        d = self.coordinator.data or {}
+        # Deliberately no passwords exposed here. The raw API dumps that used
+        # to sit here are in the Deep probe output instead.
         return {
-            "wireless_raw": d.get("ssids_debug", "n/a"),
-            "pppoe_raw": d.get("pppoe_debug", "n/a"),
             "ssids": [
                 {"name": s["name"], "enabled": s["enabled"], "hidden": s["hidden"],
                  "vlan": s["vlan"], "guest": s["guest"]} for s in ssids],
