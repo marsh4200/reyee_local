@@ -86,6 +86,13 @@ async def run_deep_probe(hass, coordinator):
         lines.append(f"\n**Empty (exist, unconfigured):** {', '.join(empties)}")
     if errors:
         lines.append(f"\n**Errored:** {', '.join(errors)}")
+    # Raw parser input from the last poll (these used to be attributes on
+    # the Wi-Fi SSIDs sensor).
+    d = coordinator.data or {}
+    for key, title in (("ssids_debug", "Wireless (raw)"), ("pppoe_debug", "PPPoE (raw)")):
+        if d.get(key):
+            raw = json.dumps(d[key], ensure_ascii=False, default=str)[:2000]
+            lines.append(f"\n### {title}\n```\n{raw}\n```\n")
 
     async_create(
         hass, "\n".join(lines),

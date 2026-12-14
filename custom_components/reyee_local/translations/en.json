@@ -104,5 +104,21 @@
     "clients": {
       "entry_type": "Connected Devices"
     }
+  },
+  "entity": {
+    "sensor": {
+      "port_status": {
+        "state": {
+          "up": "Up",
+          "down": "Down"
+        }
+      },
+      "wan_role": {
+        "state": {
+          "primary": "Primary",
+          "backup": "Backup"
+        }
+      }
+    }
   }
 }
